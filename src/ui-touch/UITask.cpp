@@ -19044,7 +19044,7 @@ static void buildRadioSettings() {
 #endif
 #if defined(WADA_RX_POWER_SAVING)
     setSwitchRow(c, "LoRa RX power saving (experimental)",
-                 "Sleeps between listening windows. Short-preamble packets can be missed. Uses continuous receive with incompatible radio settings.",
+                 "Short preambles can be missed, and sending can interrupt reception. Incompatible radio settings use continuous receive.",
                  touchPrefsGetRxDutyCycle(), radioRxDutyCycleToggleCb);
 #endif
     setSwitchRow(c, "Buffered receive (experimental)", "Reads packets on a background task so a busy screen can't drop them.",

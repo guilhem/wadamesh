@@ -53,8 +53,8 @@ public:
     return err == RADIOLIB_ERR_NONE ? CustomLR1110::startReceive() : err;
   }
 
-  bool isBusy() const {
-    return mod->hal->digitalRead(mod->getGpio()) != 0;
+  bool rxDutyIrqPending() const {
+    return mod->hal->digitalRead(mod->getIrq()) != 0;
   }
 
   int16_t startRxDutyCycle() {
@@ -115,8 +115,8 @@ public:
   }
 
   bool isReceivingPacket() override {
-    if (rxDutyCycleActive() && static_cast<M9LR1110Radio*>(_radio)->isBusy()) return false;
-    return ((CustomLR1110 *)_radio)->isReceiving();
+    auto* radio = static_cast<M9LR1110Radio*>(_radio);
+    return rxDutyCycleActive() ? radio->rxDutyIrqPending() : radio->isReceiving();
   }
 
   float getCurrentRSSI() override {
@@ -160,7 +160,9 @@ public:
   }
 
   bool pollRxDone() override {
-    return (((CustomLR1110 *)_radio)->getIrqStatus() & RADIOLIB_LR11X0_IRQ_RX_DONE) != 0;
+    auto* radio = static_cast<M9LR1110Radio*>(_radio);
+    if (rxDutyCycleActive()) return radio->rxDutyIrqPending();
+    return (radio->getIrqStatus() & RADIOLIB_LR11X0_IRQ_RX_DONE) != 0;
   }
 
 #if defined(ESP32)

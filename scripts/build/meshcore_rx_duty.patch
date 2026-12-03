@@ -1,5 +1,5 @@
 diff --git a/src/helpers/radiolib/CustomSX1262.h b/src/helpers/radiolib/CustomSX1262.h
-index 24a6e64..b783c50 100644
+index 24a6e64..fb690c3 100644
 --- a/src/helpers/radiolib/CustomSX1262.h
 +++ b/src/helpers/radiolib/CustomSX1262.h
 @@ -2,6 +2,7 @@
@@ -59,15 +59,15 @@ index 24a6e64..b783c50 100644
 +      return writeRegister(RADIOLIB_SX126X_REG_EVENT_MASK, &event_mask, 1);
 +    }
 +
-+    bool rxDutySleeping() {
-+      return mod->hal->digitalRead(mod->getGpio()) != 0;
++    bool rxDutyIrqPending() const {
++      return mod->hal->digitalRead(mod->getIrq()) != 0;
 +    }
 +
      bool isReceiving() {
        // 1.16 behaviour, restored: report only. The 1.17 rewrite ran its own
        // timers and CLEARED the receive IRQ flags (preamble/header/sync-word).
 diff --git a/src/helpers/radiolib/CustomSX1262Wrapper.h b/src/helpers/radiolib/CustomSX1262Wrapper.h
-index b1c05df..9a5e21f 100644
+index b1c05df..58c20cb 100644
 --- a/src/helpers/radiolib/CustomSX1262Wrapper.h
 +++ b/src/helpers/radiolib/CustomSX1262Wrapper.h
 @@ -9,10 +9,21 @@
@@ -103,7 +103,7 @@ index b1c05df..9a5e21f 100644
 -    return ((CustomSX1262 *)_radio)->isReceiving();
 +  bool isReceivingPacket() override {
 +    auto* radio = static_cast<CustomSX1262*>(_radio);
-+    return !(rxDutyCycleActive() && radio->rxDutySleeping()) && radio->isReceiving();
++    return rxDutyCycleActive() ? radio->rxDutyIrqPending() : radio->isReceiving();
    }
    float getCurrentRSSI() override {
 -    return ((CustomSX1262 *)_radio)->getRSSI(false);
@@ -118,7 +118,7 @@ index b1c05df..9a5e21f 100644
  
    float packetScore(float snr, int packet_len) override {
      int sf = ((CustomSX1262 *)_radio)->spreadingFactor;
-@@ -38,7 +53,10 @@ public:
+@@ -38,15 +53,24 @@ public:
    }
    uint8_t getSpreadingFactor() const override { return ((CustomSX1262 *)_radio)->spreadingFactor; }
    virtual void powerOff() override {
@@ -129,8 +129,11 @@ index b1c05df..9a5e21f 100644
    }
  
    // See RadioLibWrapper::pollRxIfNoIrq — RX-done straight from the IRQ register.
-@@ -46,7 +64,11 @@ public:
-     return (((CustomSX1262 *)_radio)->getIrqFlags() & RADIOLIB_SX126X_IRQ_RX_DONE) != 0;
+   bool pollRxDone() override {
+-    return (((CustomSX1262 *)_radio)->getIrqFlags() & RADIOLIB_SX126X_IRQ_RX_DONE) != 0;
++    auto* radio = static_cast<CustomSX1262*>(_radio);
++    if (rxDutyCycleActive()) return radio->rxDutyIrqPending();
++    return (radio->getIrqFlags() & RADIOLIB_SX126X_IRQ_RX_DONE) != 0;
    }
    bool setRxBoostedGainMode(bool en) override {
 -    return ((CustomSX1262 *)_radio)->setRxBoostedGainMode(en) == RADIOLIB_ERR_NONE;
@@ -143,7 +146,7 @@ index b1c05df..9a5e21f 100644
    bool getRxBoostedGainMode() const override {
      return ((CustomSX1262 *)_radio)->getRxBoostedGainMode();
 diff --git a/src/helpers/radiolib/RadioLibWrappers.cpp b/src/helpers/radiolib/RadioLibWrappers.cpp
-index 1c54ffc..bb2a408 100644
+index 1c54ffc..f1754a9 100644
 --- a/src/helpers/radiolib/RadioLibWrappers.cpp
 +++ b/src/helpers/radiolib/RadioLibWrappers.cpp
 @@ -12,6 +12,7 @@
@@ -247,7 +250,7 @@ index 1c54ffc..bb2a408 100644
    } else if (_num_floor_samples >= NUM_NOISE_FLOOR_SAMPLES && _floor_sample_sum != 0) {
      _noise_floor = _floor_sample_sum / NUM_NOISE_FLOOR_SAMPLES;
      if (_noise_floor < -120) {
-@@ -177,12 +197,67 @@ void RadioLibWrapper::loop() {
+@@ -177,12 +197,69 @@ void RadioLibWrapper::loop() {
      MESH_DEBUG_PRINTLN("RadioLibWrapper: noise_floor = %d", (int)_noise_floor);
      #endif
    }
@@ -284,6 +287,8 @@ index 1c54ffc..bb2a408 100644
 +
 +bool RadioLibWrapper::rxPacketReady() {
 +  if (!rxDutyCycleActive()) return true;
++  // A delayed DIO1 edge belongs to the event already being drained.
++  state = STATE_IDLE;
 +  // Standby wakes the chip before the IRQ status SPI read.
 +  if (!stopRxDutyCycle()) return false;
 +  const bool ready = _radio->checkIrq(RADIOLIB_IRQ_RX_DONE) > 0;
@@ -315,7 +320,7 @@ index 1c54ffc..bb2a408 100644
    int err = _radio->startReceive();
    if (err == RADIOLIB_ERR_NONE) {
      state = STATE_RX;
-@@ -199,7 +274,7 @@ bool RadioLibWrapper::isInRecvMode() const {
+@@ -199,7 +276,7 @@ bool RadioLibWrapper::isInRecvMode() const {
  // Lift one completed packet out of the radio into the ring and re-arm RX.
  // Caller (the drain task) holds the radio mutex; state is RX + INT_READY.
  void RadioLibWrapper::rxqDrainOne() {
@@ -324,7 +329,47 @@ index 1c54ffc..bb2a408 100644
    if (len > 0) {
      uint8_t next_w = (uint8_t)((rxq_w + 1) % RXQ_SLOTS);
      if (next_w == rxq_r) {
-@@ -278,9 +353,12 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
+@@ -233,25 +310,30 @@ void RadioLibWrapper::rxqDrainOne() {
+ #endif
+ 
+ void RadioLibWrapper::pollRxIfNoIrq() {
+-#if defined(MESH_RADIO_DIO1_POLLED)
+-  // Stand in for the DIO1 ISR on a board that cannot have one. Same effect as
+-  // setFlag(): count the event, latch STATE_INT_READY so a reader will lift the
+-  // packet out, and kick the drain task if the buffered path owns servicing.
+   rlwLock();
+-  if (!(state & STATE_INT_READY) && (state & ~STATE_INT_READY) == STATE_RX && pollRxDone()) {
+-    rx_evt_count++;
++  bool needs_poll = rxDutyCycleActive();
++#if defined(MESH_RADIO_DIO1_POLLED)
++  needs_poll = true;
++#endif
++#if defined(ESP32)
++  needs_poll = needs_poll && !rxq_suspend;
++#endif
++  // In duty mode pollRxDone() reads DIO1 only, so a missed edge can recover
++  // even on interrupt-driven boards. Recheck state in case the ISR raced us.
++  if (needs_poll && state == STATE_RX && pollRxDone() && state == STATE_RX) {
++    // Duty mode must classify the IRQ after waking the chip.
++    if (!rxDutyCycleActive()) rx_evt_count++;
+     state |= STATE_INT_READY;
+ #if defined(ESP32)
+-    if (rxq_sem && rxq_enabled && !rxq_suspend) xSemaphoreGive(rxq_sem);
++    if (rxq_sem && rxq_enabled) xSemaphoreGive(rxq_sem);
+ #endif
+   }
+   rlwUnlock();
+-#endif
+ }
+ 
+ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
+   int len = 0;
+-  pollRxIfNoIrq();      // no-op unless this board polls (see the header)
++  pollRxIfNoIrq();      // recover a missed DIO1 edge before draining
+   rlwLock();
+ #if defined(ESP32)
+   // Buffered path: pop a packet the drain task already lifted out of the radio.
+@@ -278,9 +360,12 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
    }
  #endif
    if (state & STATE_INT_READY) {
@@ -338,7 +383,7 @@ index 1c54ffc..bb2a408 100644
        int err = _radio->readData(bytes, len);
        if (err != RADIOLIB_ERR_NONE) {
          MESH_DEBUG_PRINTLN("RadioLibWrapper: error: readData(%d)", err);
-@@ -289,7 +367,9 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
+@@ -289,7 +374,9 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
        } else {
        //  Serial.print("  readData() -> "); Serial.println(len);
          n_recv++;
@@ -349,7 +394,7 @@ index 1c54ffc..bb2a408 100644
        }
      }
      #if defined(USE_LR2021)
-@@ -299,21 +379,15 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
+@@ -299,21 +386,17 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
      #endif
    }
  
@@ -369,12 +414,14 @@ index 1c54ffc..bb2a408 100644
  bool RadioLibWrapper::isReceiving() {
    rlwLock();
 -  bool r = isReceivingPacket() || isChannelActive();
++  // During autonomous RX, wait for a pending IRQ instead of probing the
++  // modem. An SPI transaction can cancel a sleep window without a software event.
 +  bool r = (rxDutyCycleActive() && (state & STATE_INT_READY)) ||
 +           isReceivingPacket() || isChannelActive();
    rlwUnlock();
    return r;
  }
-@@ -357,8 +431,17 @@ bool RadioLibWrapper::rxQueueEnabled() const {
+@@ -357,8 +440,17 @@ bool RadioLibWrapper::rxQueueEnabled() const {
  
  void RadioLibWrapper::rxQueueSuspend(bool s) {
  #if defined(ESP32)
@@ -394,7 +441,7 @@ index 1c54ffc..bb2a408 100644
  #else
    (void)s;
  #endif
-@@ -378,11 +461,15 @@ uint32_t RadioLibWrapper::getRxQueueDrops() const {
+@@ -378,11 +470,15 @@ uint32_t RadioLibWrapper::getRxQueueDrops() const {
  }
  
  uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
@@ -411,7 +458,7 @@ index 1c54ffc..bb2a408 100644
    _board->onBeforeTransmit();
    int err = _radio->startTransmit((uint8_t *) bytes, len);
    if (err == RADIOLIB_ERR_NONE) {
-@@ -423,6 +510,10 @@ bool RadioLibWrapper::isChannelActive() {
+@@ -423,6 +519,10 @@ bool RadioLibWrapper::isChannelActive() {
    // Every SPI touch below is serialised on the radio mutex, which is RECURSIVE, so
    // this is safe standalone and nested inside isReceiving(), which already holds it.
    rlwLock();
@@ -422,7 +469,7 @@ index 1c54ffc..bb2a408 100644
    bool active = false;
  
    // int.thresh: RSSI-based interference detection (relative to noise floor)
-@@ -446,14 +537,14 @@ bool RadioLibWrapper::isChannelActive() {
+@@ -446,14 +546,14 @@ bool RadioLibWrapper::isChannelActive() {
  float RadioLibWrapper::getLastRSSI() const {
    if (_q_has_last) return _q_last_rssi;   // popped ring slot's stats (buffered RX)
    rlwLock();
@@ -440,7 +487,7 @@ index 1c54ffc..bb2a408 100644
    return r;
  }
 diff --git a/src/helpers/radiolib/RadioLibWrappers.h b/src/helpers/radiolib/RadioLibWrappers.h
-index 5437df9..4a5ad0e 100644
+index 5437df9..ee5d97e 100644
 --- a/src/helpers/radiolib/RadioLibWrappers.h
 +++ b/src/helpers/radiolib/RadioLibWrappers.h
 @@ -21,6 +21,14 @@ protected:
@@ -458,6 +505,17 @@ index 5437df9..4a5ad0e 100644
  
    void idle();
    void startRecv();
+@@ -59,8 +67,8 @@ public:
+   // (buffered drain and legacy read) wait forever. pollRxDone() lets the
+   // concrete wrapper report RX-done straight from the radio's IRQ register,
+   // and pollRxIfNoIrq() turns that into exactly what the ISR would have done.
+-  // Compiled in only where MESH_RADIO_DIO1_POLLED is defined, so IRQ boards
+-  // pay nothing (not even the SPI read).
++  // In continuous RX, polling is limited to MESH_RADIO_DIO1_POLLED builds.
++  // In duty mode the wrapper polls DIO1 without SPI to recover a missed edge.
+   virtual bool pollRxDone() { return false; }
+   void pollRxIfNoIrq();
+ 
 @@ -77,7 +85,7 @@ public:
  
    int getNoiseFloor() const override { return _noise_floor; }
