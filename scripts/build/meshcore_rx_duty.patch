@@ -146,7 +146,7 @@ index b1c05df..58c20cb 100644
    bool getRxBoostedGainMode() const override {
      return ((CustomSX1262 *)_radio)->getRxBoostedGainMode();
 diff --git a/src/helpers/radiolib/RadioLibWrappers.cpp b/src/helpers/radiolib/RadioLibWrappers.cpp
-index 1c54ffc..f1754a9 100644
+index a5d45fc..1effa5d 100644
 --- a/src/helpers/radiolib/RadioLibWrappers.cpp
 +++ b/src/helpers/radiolib/RadioLibWrappers.cpp
 @@ -12,6 +12,7 @@
@@ -157,7 +157,7 @@ index 1c54ffc..f1754a9 100644
  
  // DIO1 RX-done events, counted in the ISR while in RX state (TX-done shares the
  // same interrupt but arrives in STATE_TX_WAIT, so it is excluded). Comparing this
-@@ -69,9 +70,14 @@ static
+@@ -74,9 +75,14 @@ static
    ICACHE_RAM_ATTR
  #endif
  void setFlag(void) {
@@ -175,7 +175,7 @@ index 1c54ffc..f1754a9 100644
  #if defined(ESP32)
      if (rxq_sem && rxq_enabled && !rxq_suspend) {
        BaseType_t hpw = pdFALSE;
-@@ -80,7 +86,6 @@ void setFlag(void) {
+@@ -85,7 +91,6 @@ void setFlag(void) {
      }
  #endif
    }
@@ -183,7 +183,7 @@ index 1c54ffc..f1754a9 100644
  }
  
  void RadioLibWrapper::begin() {
-@@ -114,23 +119,33 @@ void RadioLibWrapper::setTxPower(int8_t dbm) {
+@@ -119,23 +124,33 @@ void RadioLibWrapper::setTxPower(int8_t dbm) {
  #if defined(USE_LR2021)
    idle();
  #endif
@@ -218,7 +218,7 @@ index 1c54ffc..f1754a9 100644
  }
  
  void RadioLibWrapper::doResetAGC() {
-@@ -142,6 +157,7 @@ void RadioLibWrapper::resetAGC() {
+@@ -147,6 +162,7 @@ void RadioLibWrapper::resetAGC() {
    // make sure we're not mid-receive of packet!
    if ((state & STATE_INT_READY) != 0 || isReceivingPacket()) { rlwUnlock(); return; }
  
@@ -226,7 +226,7 @@ index 1c54ffc..f1754a9 100644
    doResetAGC();
    state = STATE_IDLE;   // trigger a startReceive()
    rlwUnlock();
-@@ -156,16 +172,20 @@ void RadioLibWrapper::resetAGC() {
+@@ -161,16 +177,20 @@ void RadioLibWrapper::resetAGC() {
  }
  
  void RadioLibWrapper::loop() {
@@ -250,7 +250,7 @@ index 1c54ffc..f1754a9 100644
    } else if (_num_floor_samples >= NUM_NOISE_FLOOR_SAMPLES && _floor_sample_sum != 0) {
      _noise_floor = _floor_sample_sum / NUM_NOISE_FLOOR_SAMPLES;
      if (_noise_floor < -120) {
-@@ -177,12 +197,69 @@ void RadioLibWrapper::loop() {
+@@ -182,12 +202,69 @@ void RadioLibWrapper::loop() {
      MESH_DEBUG_PRINTLN("RadioLibWrapper: noise_floor = %d", (int)_noise_floor);
      #endif
    }
@@ -320,7 +320,7 @@ index 1c54ffc..f1754a9 100644
    int err = _radio->startReceive();
    if (err == RADIOLIB_ERR_NONE) {
      state = STATE_RX;
-@@ -199,7 +276,7 @@ bool RadioLibWrapper::isInRecvMode() const {
+@@ -204,7 +281,7 @@ bool RadioLibWrapper::isInRecvMode() const {
  // Lift one completed packet out of the radio into the ring and re-arm RX.
  // Caller (the drain task) holds the radio mutex; state is RX + INT_READY.
  void RadioLibWrapper::rxqDrainOne() {
@@ -329,7 +329,7 @@ index 1c54ffc..f1754a9 100644
    if (len > 0) {
      uint8_t next_w = (uint8_t)((rxq_w + 1) % RXQ_SLOTS);
      if (next_w == rxq_r) {
-@@ -233,25 +310,30 @@ void RadioLibWrapper::rxqDrainOne() {
+@@ -238,25 +315,30 @@ void RadioLibWrapper::rxqDrainOne() {
  #endif
  
  void RadioLibWrapper::pollRxIfNoIrq() {
@@ -369,7 +369,7 @@ index 1c54ffc..f1754a9 100644
    rlwLock();
  #if defined(ESP32)
    // Buffered path: pop a packet the drain task already lifted out of the radio.
-@@ -278,9 +360,12 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
+@@ -283,9 +365,12 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
    }
  #endif
    if (state & STATE_INT_READY) {
@@ -383,7 +383,7 @@ index 1c54ffc..f1754a9 100644
        int err = _radio->readData(bytes, len);
        if (err != RADIOLIB_ERR_NONE) {
          MESH_DEBUG_PRINTLN("RadioLibWrapper: error: readData(%d)", err);
-@@ -289,7 +374,9 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
+@@ -294,7 +379,9 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
        } else {
        //  Serial.print("  readData() -> "); Serial.println(len);
          n_recv++;
@@ -394,7 +394,7 @@ index 1c54ffc..f1754a9 100644
        }
      }
      #if defined(USE_LR2021)
-@@ -299,21 +386,17 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
+@@ -304,21 +391,17 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
      #endif
    }
  
@@ -421,7 +421,7 @@ index 1c54ffc..f1754a9 100644
    rlwUnlock();
    return r;
  }
-@@ -357,8 +440,17 @@ bool RadioLibWrapper::rxQueueEnabled() const {
+@@ -362,8 +445,17 @@ bool RadioLibWrapper::rxQueueEnabled() const {
  
  void RadioLibWrapper::rxQueueSuspend(bool s) {
  #if defined(ESP32)
@@ -441,7 +441,7 @@ index 1c54ffc..f1754a9 100644
  #else
    (void)s;
  #endif
-@@ -378,11 +470,15 @@ uint32_t RadioLibWrapper::getRxQueueDrops() const {
+@@ -383,11 +475,15 @@ uint32_t RadioLibWrapper::getRxQueueDrops() const {
  }
  
  uint32_t RadioLibWrapper::getEstAirtimeFor(int len_bytes) {
@@ -456,9 +456,9 @@ index 1c54ffc..f1754a9 100644
    rlwLock();
 +  if (rxDutyCycleActive()) idle();
    _board->onBeforeTransmit();
+   tx_rearmed = 0;
    int err = _radio->startTransmit((uint8_t *) bytes, len);
-   if (err == RADIOLIB_ERR_NONE) {
-@@ -423,6 +519,10 @@ bool RadioLibWrapper::isChannelActive() {
+@@ -458,6 +554,10 @@ bool RadioLibWrapper::isChannelActive() {
    // Every SPI touch below is serialised on the radio mutex, which is RECURSIVE, so
    // this is safe standalone and nested inside isReceiving(), which already holds it.
    rlwLock();
@@ -469,7 +469,7 @@ index 1c54ffc..f1754a9 100644
    bool active = false;
  
    // int.thresh: RSSI-based interference detection (relative to noise floor)
-@@ -446,14 +546,14 @@ bool RadioLibWrapper::isChannelActive() {
+@@ -481,14 +581,14 @@ bool RadioLibWrapper::isChannelActive() {
  float RadioLibWrapper::getLastRSSI() const {
    if (_q_has_last) return _q_last_rssi;   // popped ring slot's stats (buffered RX)
    rlwLock();
@@ -487,7 +487,7 @@ index 1c54ffc..f1754a9 100644
    return r;
  }
 diff --git a/src/helpers/radiolib/RadioLibWrappers.h b/src/helpers/radiolib/RadioLibWrappers.h
-index 5437df9..ee5d97e 100644
+index 637ffad..84370aa 100644
 --- a/src/helpers/radiolib/RadioLibWrappers.h
 +++ b/src/helpers/radiolib/RadioLibWrappers.h
 @@ -21,6 +21,14 @@ protected:
@@ -505,7 +505,7 @@ index 5437df9..ee5d97e 100644
  
    void idle();
    void startRecv();
-@@ -59,8 +67,8 @@ public:
+@@ -63,8 +71,8 @@ public:
    // (buffered drain and legacy read) wait forever. pollRxDone() lets the
    // concrete wrapper report RX-done straight from the radio's IRQ register,
    // and pollRxIfNoIrq() turns that into exactly what the ISR would have done.
@@ -516,7 +516,7 @@ index 5437df9..ee5d97e 100644
    virtual bool pollRxDone() { return false; }
    void pollRxIfNoIrq();
  
-@@ -77,7 +85,7 @@ public:
+@@ -81,7 +89,7 @@ public:
  
    int getNoiseFloor() const override { return _noise_floor; }
    void triggerNoiseFloorCalibrate(int threshold) override;
@@ -525,7 +525,7 @@ index 5437df9..ee5d97e 100644
    void resetAGC() override;
  
    void loop() override;
-@@ -87,6 +95,9 @@ public:
+@@ -91,6 +99,9 @@ public:
    uint32_t getPacketsSent() const { return n_sent; }
    void resetStats() { n_recv = n_sent = n_recv_errors = 0; }
  

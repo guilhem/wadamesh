@@ -12,6 +12,7 @@ patch = Path(env.subst("$PROJECT_DIR"), "scripts", "build", "meshcore_rx_duty.pa
 git_env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(core.parent.resolve()))
 git_apply = ["git", "-C", str(core), "apply", "--no-index", "--whitespace=nowarn"]
 
+# Run after patch_meshcore_rx_rearm.py so the TX hunk matches its context.
 # PlatformIO installs lib_deps before running this hook. The reverse check also
 # verifies a cached patch whose context may have changed with a core update.
 if not core.is_dir():
