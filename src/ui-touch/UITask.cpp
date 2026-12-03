@@ -3,6 +3,10 @@
 #include "ChatHashtag.h"
 #include "ChatContactTuple.h"
 #include <climits>         // INT_MAX (glibc does not pull it in transitively, macOS/ESP-IDF do)
+#if defined(WADA_EXPERIMENTAL_PM_SLEEP)
+#include <HWCDC.h>
+#include <esp_bt.h>
+#endif
 
 #if defined(WADA_WEB)
   #include "WebMesh.h"     // web/mesh: the MyMesh stand-in (the UI's compile-time mesh contract)
@@ -19680,6 +19684,18 @@ static void tsTopBlockerText(char* out, size_t cap) {
            (unsigned)touchSleep::blockedPct(top));
 }
 
+#if defined(WADA_EXPERIMENTAL_PM_SLEEP)
+static void tsPmStatusText(char* out, size_t cap) {
+  const unsigned parked = touchSleep::pctAsleep();
+  if (touchSleep::pmReady()) {
+    snprintf(out, cap, "Parked %u%% · PM windows %lu", parked,
+             (unsigned long)touchSleep::pmWindowCount());
+  } else {
+    snprintf(out, cap, "Parked %u%% · PM unavailable", parked);
+  }
+}
+#endif
+
 #if defined(HAS_TDECK_GT911)
 // Re-render the idle-sleep instrumentation labels ~1 Hz while the Lock settings
 // panel is open. Mirrors the refreshSysInfo() guard: skip if the right sheet is
@@ -19698,10 +19714,14 @@ static void refreshSleepDiag(unsigned long now) {
   next = now + 1000;
 
   char buf[64];
+#if defined(WADA_EXPERIMENTAL_PM_SLEEP)
+  tsPmStatusText(buf, sizeof buf);
+#else
   snprintf(buf, sizeof buf, "%s · cycles %lu · asleep %u%%",
            touchSleep::isSleeping() ? "sleeping" : "awake",
            (unsigned long)touchSleep::wakeCount(),
            (unsigned)touchSleep::pctAsleep());
+#endif
   lv_label_set_text(s_sleep_diag_lbl, buf);
 
   char held[64]; tsTopBlockerText(held, sizeof held);
@@ -28791,10 +28811,14 @@ static void openBatteryChartWindow() {
   by += LV_MAX(18, lh12);
 
   char slp1[64];
+#if defined(WADA_EXPERIMENTAL_PM_SLEEP)
+  tsPmStatusText(slp1, sizeof slp1);
+#else
   snprintf(slp1, sizeof slp1, "%s \xc2\xb7 cycles %lu \xc2\xb7 asleep %u%%",
            touchSleep::isSleeping() ? "sleeping" : "awake",
            (unsigned long)touchSleep::wakeCount(),
            (unsigned)touchSleep::pctAsleep());
+#endif
   lv_obj_t* slp1l = lv_label_create(card);
   lv_label_set_text(slp1l, slp1);
   lv_obj_set_style_text_font(slp1l, f12, LV_PART_MAIN);
@@ -66652,6 +66676,20 @@ static const char* tsWakeReasonStr(touchSleep::WakeReason r) {
   }
 }
 
+#if defined(WADA_EXPERIMENTAL_PM_SLEEP)
+static bool tsCanLightSleep() {
+#if defined(WADA_RX_POWER_SAVING)
+  // The recovery poll only handles RX_DONE, while radio duty cycling uses more IRQs.
+  if (touchPrefsGetRxDutyCycle()) return false;
+#endif
+  // Timer-only sleep can miss bytes from the GPS receiver on Serial1.
+  return !s_spectrum_active && g_lv.task && !g_lv.task->getGPSState() &&
+         WiFi.getMode() == WIFI_OFF &&
+         esp_bt_controller_get_status() != ESP_BT_CONTROLLER_STATUS_ENABLED &&
+         !HWCDC::isPlugged();
+}
+#endif
+
 static void uiInstallTouchSleepHooks() {
   touchSleep::Hooks h{};
   h.screenOff = tsScreenOff;  h.noClient = tsNoClient;
@@ -66659,6 +66697,10 @@ static void uiInstallTouchSleepHooks() {
   h.onBattery = tsOnBattery;  h.meshIdle = tsMeshIdle;
   h.nextWakeForcingDueMs = tsNextWakeForcingDueMs;
   h.epochNow = tsEpochNow;
+#if defined(WADA_EXPERIMENTAL_PM_SLEEP)
+  h.lightSleepAllowed = tsCanLightSleep;
+  h.pollRadioAfterPark = [] { radio_driver.recoverRxAfterPark(); };
+#endif
   touchSleep::begin(h);
 }
 
@@ -86419,6 +86461,9 @@ static void pagerWifiPsUpdate(int screen_on) {
 #endif
 
 static void setCpuForScreen(bool screen_on) {
+#if defined(WADA_EXPERIMENTAL_PM_SLEEP)
+  if (touchSleep::pmOwnsCpuClock()) return;
+#endif
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
   // The P4's Arduino HAL only accepts 360 MHz (240/80 log a "could not be set" error every screen
   // toggle) — no DFS downclock available through this API on that chip, so skip entirely.
