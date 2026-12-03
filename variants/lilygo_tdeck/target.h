@@ -29,6 +29,9 @@ public:
   }
 
   bool pollRxDone() override {
+#if defined(WADA_RX_POWER_SAVING)
+    if (rxDutyCycleActive()) return WRAPPER_CLASS::pollRxDone();
+#endif
     // Only the post-park recovery owns software polling on this IRQ board.
     return _recovering_rx && digitalRead(P_LORA_DIO_1) == HIGH && WRAPPER_CLASS::pollRxDone();
   }
