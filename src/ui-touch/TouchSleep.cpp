@@ -13,17 +13,9 @@
 
 namespace touchSleep {
 namespace {
-  // When the gate passes (device parked: screen off, no companion client, WiFi+BLE
-  // off, on battery, mesh idle) we THROTTLE the main loop with vTaskDelay instead of
-  // entering esp_light_sleep.
-  //
-  // Why not real light sleep: manual esp_light_sleep_start() from the Arduino loop
-  // task trips the Interrupt Watchdog in this build (dual-core, no PM framework,
-  // INT_WDT on both cores @ 300 ms, always-on companion/LVGL/USB tasks) — reliably,
-  // regardless of duration or wake-source handling. vTaskDelay is a standard scheduler
-  // yield: the FreeRTOS idle task halts the CPU (WFI) between 1 ms ticks, trimming the
-  // idle busy-spin draw, with zero watchdog/hang risk. The radio stays in RX; an
-  // incoming packet is serviced on the next loop iteration (<= THROTTLE_MS late).
+  // The bounded FreeRTOS park avoids the interrupt watchdog resets observed
+  // when the Arduino loop forced light sleep. The pilot lets ESP-IDF schedule
+  // automatic sleep inside that same park.
   constexpr uint32_t THROTTLE_MS = 50;
 
   uint64_t g_acc_idle_us = 0;     // cumulative time spent parked/throttled

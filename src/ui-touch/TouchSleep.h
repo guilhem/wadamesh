@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 
-// Idle power-save controller for the T-Deck (ESP32-S3). When the device is parked
+// Idle power-save controller for touch devices. When the device is parked
 // (screen off, on battery, standalone) it throttles the main loop with vTaskDelay
 // so the FreeRTOS idle task can halt the CPU between ticks. The PM pilot can
 // also let ESP-IDF enter automatic light sleep during the park.

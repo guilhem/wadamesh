@@ -4,8 +4,17 @@
 #include "ChatContactTuple.h"
 #include <climits>         // INT_MAX (glibc does not pull it in transitively, macOS/ESP-IDF do)
 #if defined(WADA_EXPERIMENTAL_PM_SLEEP)
-#include <HWCDC.h>
 #include <esp_bt.h>
+#if !defined(HAS_THINKNODE_M9)
+#if !ARDUINO_USB_CDC_ON_BOOT
+#error "Automatic light sleep requires an observable USB connection"
+#endif
+#if ARDUINO_USB_MODE
+#include <HWCDC.h>
+#else
+#include <tusb.h>
+#endif
+#endif
 #endif
 
 #if defined(WADA_WEB)
@@ -66677,6 +66686,21 @@ static const char* tsWakeReasonStr(touchSleep::WakeReason r) {
 }
 
 #if defined(WADA_EXPERIMENTAL_PM_SLEEP)
+static bool tsUsbIdle() {
+#if defined(HAS_THINKNODE_M9) || defined(TLORA_PAGER)
+  // The M9's UART bridge cannot report host attachment through Serial.
+  if (board.externalPowerPresent() != 0) return false;
+#endif
+#if defined(HAS_THINKNODE_M9)
+  return true;
+#elif ARDUINO_USB_MODE
+  return !HWCDC::isPlugged();
+#else
+  // CDC's line state misses hosts that have enumerated without opening a port.
+  return !tud_connected() && !tud_mounted() && !tud_suspended();
+#endif
+}
+
 static bool tsCanLightSleep() {
 #if defined(WADA_RX_POWER_SAVING)
   // The recovery poll only handles RX_DONE, while radio duty cycling uses more IRQs.
@@ -66686,7 +66710,7 @@ static bool tsCanLightSleep() {
   return !s_spectrum_active && g_lv.task && !g_lv.task->getGPSState() &&
          WiFi.getMode() == WIFI_OFF &&
          esp_bt_controller_get_status() != ESP_BT_CONTROLLER_STATUS_ENABLED &&
-         !HWCDC::isPlugged();
+         tsUsbIdle();
 }
 #endif
 
@@ -86462,7 +86486,12 @@ static void pagerWifiPsUpdate(int screen_on) {
 
 static void setCpuForScreen(bool screen_on) {
 #if defined(WADA_EXPERIMENTAL_PM_SLEEP)
-  if (touchSleep::pmOwnsCpuClock()) return;
+  if (touchSleep::pmOwnsCpuClock()) {
+#if (defined(TLORA_PAGER) || defined(HAS_THINKNODE_M9)) && !defined(WADA_WEB)
+    pagerWifiPsUpdate(screen_on);
+#endif
+    return;
+  }
 #endif
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
   // The P4's Arduino HAL only accepts 360 MHz (240/80 log a "could not be set" error every screen

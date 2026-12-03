@@ -15,36 +15,11 @@
 #include "helpers/sensors/EnvironmentSensorManager.h"
 #include "../../src/helpers/WadaNmeaLocationProvider.h"   // the core provider plus the baud probe
 
-#if defined(WADA_EXPERIMENTAL_PM_SLEEP)
-class TDeckRadioWrapper : public WRAPPER_CLASS {
-public:
-  using WRAPPER_CLASS::WRAPPER_CLASS;
+#include <LightSleepRadio.h>
 
-  void recoverRxAfterPark() {
-    radioAcquire();
-    _recovering_rx = true;
-    pollRxIfNoIrq();
-    _recovering_rx = false;
-    radioRelease();
-  }
-
-  bool pollRxDone() override {
-#if defined(WADA_RX_POWER_SAVING)
-    if (rxDutyCycleActive()) return WRAPPER_CLASS::pollRxDone();
-#endif
-    // Only the post-park recovery owns software polling on this IRQ board.
-    return _recovering_rx && digitalRead(P_LORA_DIO_1) == HIGH && WRAPPER_CLASS::pollRxDone();
-  }
-
-private:
-  bool _recovering_rx = false;
-};
-#else
-using TDeckRadioWrapper = WRAPPER_CLASS;
-#endif
-
+using TargetRadioWrapper = LightSleepRadio<WRAPPER_CLASS, P_LORA_DIO_1>;
 extern TDeckBoard board;
-extern TDeckRadioWrapper radio_driver;
+extern TargetRadioWrapper radio_driver;
 extern RADIO_CLASS radio;   // raw SX1262 — driven directly by the Spectrum analyzer sweep
 extern ClockFloorRTC rtc_clock;
 extern EnvironmentSensorManager sensors;
